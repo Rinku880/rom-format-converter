@@ -121,6 +121,21 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(result.status, "Skipped")
         self.assertEqual(self.final.read_text(), "racing writer")
 
+    def test_replaced_output_is_not_reported_as_verified(self):
+        def replace(_):
+            other = self.root / "other"
+            other.write_bytes(b"tampered")
+            other.replace(self.final)
+
+        self.backend.route = Route("out", Retention.LOSSLESS)
+        self.backend.exact = True
+        with patch("rom_format_converter.core.files.sync_directory", side_effect=replace):
+            result = self.execute(delete=True)
+        self.assertEqual(result.status, "Failed")
+        self.assertTrue(self.source.exists())
+        self.assertIsNone(result.trash)
+        self.assertEqual(self.final.read_bytes(), b"tampered")
+
     def test_incomplete_proof_never_authorizes_delete(self):
         self.backend.route = Route("out", Retention.LOSSLESS)
         self.assertEqual(self.execute(delete=True).status, "Completed")
@@ -164,6 +179,7 @@ class RegistryTest(unittest.TestCase):
         out = StringIO()
         with (
             patch.object(cli, "default_registry", return_value=self.registry),
+            patch.object(cli, "load_settings"),
             redirect_stdout(out),
         ):
             code = cli.main(["convert", "--to", "OUT", "--json", str(bad), str(self.source)])

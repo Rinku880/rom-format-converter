@@ -98,9 +98,17 @@ class Runtime:
         ctx.check()
         if self.checked and fingerprint(Path(self.command[0])) != self.checked:
             raise Failed("NSCB executable changed after checksum verification.")
+        # Stopping the host Distrobox client may leave the in-box process writing.
+        # Let the current invocation end before removing any staged data.
+        in_box = self.checked is None and bool(os.environ.get("RFC_NSZ_BOX"))
+        if in_box:
+            ctx.log("Distrobox cancellation takes effect after the current engine step.")
         code, text = run_capture(
-            [*self.command, "--keys", str(self.keys), *args], ctx.cancel, cwd=cwd
+            [*self.command, "--keys", str(self.keys), *args],
+            Event() if in_box else ctx.cancel,
+            cwd=cwd,
         )
+        ctx.check()
         ctx.log(f"Switch engine {args[0]} exited with code {code}.")
         if code:
             raise Failed(

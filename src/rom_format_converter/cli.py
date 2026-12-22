@@ -11,6 +11,7 @@ from threading import Event
 
 from .backends import default_registry
 from .core import Cancelled, Options
+from .settings import load_settings
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -109,6 +110,13 @@ def headless(args: argparse.Namespace, cancel: Event) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    try:
+        load_settings()
+    except (OSError, ValueError, RuntimeError):
+        print(
+            "Invalid engines.toml. Check the names and paths in the configuration.", file=sys.stderr
+        )
+        return 2
     if args.action in (None, "gui"):
         try:
             from .ui import launch

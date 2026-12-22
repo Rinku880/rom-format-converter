@@ -250,6 +250,23 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(argv[:6], ["distrobox", "enter", "--name", "example", "--no-tty", "--"])
         self.assertEqual(argv[6:9], [str(self.root / "python"), "-I", "-c"])
 
+    def test_distrobox_waits_until_engine_step_finishes_on_cancel(self):
+        def cancel_during_verify(args, event, timeout=None, *, cwd=None):
+            if "--verify" in args:
+                self.cancel.set()
+                self.assertFalse(event.is_set())
+            return self.engine(args, event, timeout, cwd=cwd)
+
+        with (
+            patch.dict(os.environ, RFC_NSZ_BOX="example"),
+            patch.object(runtime.shutil, "which", side_effect=lambda path: path),
+        ):
+            self.command.side_effect = cancel_during_verify
+            result = self.convert(self.nsz)
+        self.assertEqual(result.status, "Cancelled")
+        self.assertFalse(self.nsz.with_suffix(".nsp").exists())
+        self.assertFalse(any("-D" in c.args[0] for c in self.command.call_args_list))
+
     def test_wrong_container_or_corrupt_index(self):
         for path, data in (
             (self.nsz, self.output),

@@ -40,23 +40,35 @@ def _finish(
     detail = proof.detail
     try:
         files.sync_directory(final.parent)
-        published = files.fingerprint(final)
-        # Publication may change ctime, but not device, inode, size or content mtime.
-        if published[:4] != staged[:4] or final.stat().st_nlink != 1:
-            raise Failed("Published output identity changed")
+    except OSError as exc:
+        # The verified file was published, but durability is uncertain.
+        return Result(ctx.source, "Completed", f"{detail} (sync warning: {exc})", final, staged[2])
+
+    def check_output() -> Fingerprint:
+        try:
+            stamp = files.fingerprint(final)
+            # Publishing can change ctime but must preserve file identity and contents.
+            if stamp[:4] != staged[:4] or final.stat().st_nlink != 1:
+                raise Failed("Published output identity changed. Original preserved.")
+            return stamp
+        except (Skip, OSError) as exc:
+            raise Failed("Published output unavailable. Original preserved.") from exc
+
+    published = check_output()
+    try:
         ctx.check()
         if ctx.route.retention in (Retention.MANUAL, Retention.CONFIRM):
             return Result(
                 ctx.source, "Completed", detail, final, staged[2], ctx.route, ctx.initial, published
             )
         if options.delete and ctx.route.retention is Retention.LOSSLESS and proof.exact:
-            if files.fingerprint(final) != published:
-                raise Failed("Output changed after verification")
+            if check_output() != published:
+                raise Failed("Output changed after verification. Original preserved.")
             ctx.check()
             ctx.source.unlink()
             detail = f"{ctx.route.target.upper()} verified, {ctx.info.format.upper()} deleted"
             files.sync_directory(final.parent)
-    except (OSError, RuntimeError) as error:
+    except (OSError, Skip, Cancelled) as error:
         detail += f" (post-publication warning: {error})"
     return Result(ctx.source, "Completed", detail, final, staged[2])
 
