@@ -61,6 +61,7 @@ def prepare(build: Path, headless: bool) -> str:
         build / "rom_format_converter",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
+    shutil.copyfile(ROOT / "LICENSE", build / "LICENSE")
     # -I avoids importing code from the working directory or a caller's PYTHONPATH.
     entry = build / "start.py"
     entry.write_text(

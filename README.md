@@ -99,4 +99,8 @@ Install PySide6 Essentials to include the offscreen widget tests. See [test cove
 
 [Changelog](CHANGELOG.md) · [Dependency and licensing notes](docs/engines.md#licensing-and-distribution)
 
-No project license has been selected yet. This repository contains no ROMs, keys or third-party engine binaries.
+## License
+
+Copyright (c) 2026 Alexandru Bira. The original code and documentation are available under the [MIT License](LICENSE).
+
+Third-party tools and libraries retain their own licenses. This repository contains no ROMs, keys or third-party engine binaries.
