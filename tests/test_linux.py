@@ -183,6 +183,10 @@ class InstalledCommandTest(unittest.TestCase):
 
         script = install.ROOT / "scripts/install.py"
         run(sys.executable, script, "--headless")
+        installed = home / ".local/share" / install.NAME
+        state = json.loads((installed / "installation.json").read_text())
+        notice = installed / state["build"] / "LICENSE"
+        self.assertEqual(notice.read_bytes(), (install.ROOT / "LICENSE").read_bytes())
         command = binary / install.NAME
         self.assertIn("iso", json.loads(run(command, "inspect", "--json", selection))["targets"])
         record = json.loads(run(command, "convert", "--json", "--to", "ISO", selection))
@@ -192,4 +196,5 @@ class InstalledCommandTest(unittest.TestCase):
         self.assertEqual(json.loads(retry)["status"], "Skipped")
         run(sys.executable, script, "--uninstall")
         self.assertFalse(command.exists())
+        self.assertFalse(notice.exists())
         self.assertTrue(selection.exists() and Path(record["output"]).exists())

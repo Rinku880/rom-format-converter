@@ -78,7 +78,9 @@ Check the downloaded file with `sha256sum`, make it executable, and set `nscb` t
 
 ## Licensing and distribution
 
-The project owner has yet to select a license. The installer uses external dependencies without redistributing their binaries. Before any release, review the exact components that will ship and retain the notices, license texts and any source or relinking provisions required for the chosen distribution.
+The [MIT License](../LICENSE) covers the original ROM Format Converter code and documentation. Keep the copyright and permission notice with copies or substantial portions of the software.
+
+External tools and libraries retain their own licenses. If you redistribute any of them, review the terms for the specific components and versions you include.
 
 - [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) offers commercial and open-source licensing paths. Check the precise PySide6 Essentials wheel and its bundled Qt libraries before packaging them.
 - [Dolphin's COPYING](https://github.com/dolphin-emu/dolphin/blob/master/COPYING) documents GPL and component-specific terms. [Wiimms ISO Tools](https://github.com/Wiimm/wiimms-iso-tools) specifies GPL version 2 or later.
