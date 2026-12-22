@@ -2,7 +2,8 @@
 
 from ..core import Registry
 from .dolphin_disc import DolphinBackend
+from .switch import SwitchBackend
 
 
 def default_registry() -> Registry:
-    return Registry([DolphinBackend()])
+    return Registry([DolphinBackend(), SwitchBackend()])
