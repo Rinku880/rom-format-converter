@@ -2,7 +2,9 @@
 
 Convert Wii, GameCube and Nintendo Switch images from one Linux desktop window or the command line. Each file gets its own compatible destinations and verification checks. Jobs run one at a time and write beside the source. **Originals stay in place by default.**
 
-This is a development build. Start with a known-good backup and leave deletion off. XCI support is experimental.
+**v0.1.0-beta.1 · Linux**
+
+Real-game validation is pending. Start with a copy of a known-good backup and leave deletion off. XCI support is experimental.
 
 ![The Qt batch window showing Wii, GameCube, NSZ and XCI jobs and a skipped generic ISO](docs/queue.png)
 
@@ -10,7 +12,7 @@ This is a development build. Start with a known-good backup and leave deletion o
 
 ## Install on Linux
 
-From a checkout containing this README, run these commands as your regular user on the host. On Bazzite, run the installer outside Distrobox.
+Extract the complete source ZIP or check out this version. Open a terminal in the folder containing this README and run the commands below as your regular user. On Bazzite, run the installer on the host, outside Distrobox.
 
 ```bash
 python3 scripts/install.py
@@ -22,7 +24,7 @@ Use Python 3.11+ with venv and pip. The desktop installer uses a compatible PySi
 
 The installer does not install conversion engines. See [engine setup](docs/engines.md) for native DolphinTool, Dolphin Flatpak, WIT, a native NSZ venv, an existing Fedora Distrobox or NSCB Rust. Missing engines affect only their routes.
 
-| Command from the checkout | Result |
+| Command from the project folder | Result |
 |---|---|
 | `python3 scripts/install.py` | Install or update the GUI, CLI and one KDE action |
 | `python3 scripts/install.py --no-kde` | GUI and CLI only |

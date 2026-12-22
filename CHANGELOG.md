@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-beta.1
+
+First Linux beta. Conversion tests use synthetic files and simulated engines. Real-game validation is pending.
 
 - Added shared detection, sequential jobs, no-overwrite publication, cancellation and headless commands.
 - Integrated Wii and GameCube conversion with DolphinTool, GameTDB naming and optional WIT loader output.
