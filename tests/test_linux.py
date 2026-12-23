@@ -275,6 +275,65 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(self.launcher.exists())
         self.assertFalse(list(self.app.iterdir()))
 
+    def test_all_five_coexist_and_each_can_be_removed_independently(self):
+        for command in ("nautilus", "nemo", "Thunar", "cosmic-files"):
+            binary = self.tools / command
+            binary.write_text('#!/bin/sh\necho "nemo 6.6.1"\n')
+            binary.chmod(0o755)
+        nautilus = self.data / "nautilus-python/extensions/rom_format_converter_menu.py"
+        nemo = self.data / "nemo/actions/rom-format-converter.nemo_action"
+        thunar = self.config / "Thunar/uca.xml"
+        cosmic = self.config / "cosmic/com.system76.CosmicFiles/v1/context_actions"
+        originals = {
+            thunar: b"<actions><!-- Mine --></actions>",
+            cosmic: b'[(name:"Mine", steps:["tool %F"])]',
+        }
+        for path, content in originals.items():
+            path.parent.mkdir(parents=True)
+            path.write_bytes(content)
+            path.chmod(0o640)
+        actions = dict(
+            dolphin=self.menu, nautilus=nautilus, nemo=nemo, thunar=thunar, cosmic=cosmic
+        )
+        self.invoke()
+        first = {path: path.read_bytes() for path in actions.values()}
+        self.invoke()
+        for path, content in first.items():
+            self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(content.count("Convert ROM format…".encode()), 1)
+            self.assertIn(b"rom-format-converter", content)
+        for key in actions:
+            with self.subTest(key=key):
+                self.invoke(**{"no_" + key: True})
+                for name, path in actions.items():
+                    expected = originals.get(path) if name == key else first[path]
+                    self.assertEqual(path.read_bytes() if path.exists() else None, expected)
+                self.assertEqual(self.mime.exists(), key != "dolphin")
+        self.invoke()
+        for path in originals:
+            path.write_bytes(path.read_bytes().replace(b"Mine", b"Updated"))
+        for tool in self.tools.iterdir():
+            tool.unlink()
+        self.invoke(uninstall=True)
+        for path, content in originals.items():
+            self.assertEqual(path.read_bytes(), content.replace(b"Mine", b"Updated"))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        for path in (nautilus, nemo, self.menu, self.mime, self.launcher):
+            self.assertFalse(path.exists())
+
+    def test_unrecognized_cosmic_config_aborts_before_modifying_other_menus(self):
+        (self.tools / "cosmic-files").symlink_to(sys.executable)
+        (self.tools / "thunar").symlink_to(sys.executable)
+        cosmic = self.config / "cosmic/com.system76.CosmicFiles/v1/context_actions"
+        cosmic.parent.mkdir(parents=True)
+        cosmic.write_bytes(b"partial edit")
+        with self.assertRaisesRegex(RuntimeError, "COSMIC"):
+            self.invoke()
+        self.assertEqual(cosmic.read_bytes(), b"partial edit")
+        self.assertFalse((self.config / "Thunar/uca.xml").exists())
+        self.assertFalse(self.menu.exists() or self.launcher.exists())
+        self.prepare.assert_not_called()
+
     def test_environment_overrides_file(self):
         cfg = self.config / "rom-format-converter/engines.toml"
         cfg.parent.mkdir(parents=True)
