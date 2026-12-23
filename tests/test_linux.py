@@ -12,8 +12,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from rom_format_converter.backends import default_registry
 from rom_format_converter.settings import load_settings
 from scripts import install, kde
+from scripts.file_managers.common import EXTENSIONS, Adapter
 from tests.backends.test_dolphin import GC_ID, make_image
 
 
@@ -41,10 +43,15 @@ class InstallerTest(unittest.TestCase):
         self.prepare = self.enterContext(
             patch.object(install, "prepare", return_value="#!/bin/sh\n")
         )
+        # Exercise executable discovery independently of the test runner's desktop.
+        self.tools = self.home / "tools"
+        self.tools.mkdir()
+        (self.tools / "dolphin").symlink_to(sys.executable)
+        self.enterContext(patch.dict(os.environ, PATH=str(self.tools), XDG_CURRENT_DESKTOP="GNOME"))
         self.refresh = self.enterContext(patch.object(kde, "refresh"))
 
     def invoke(self, **kw):
-        options = dict(headless=False, no_kde=False, uninstall=False, migrate=False)
+        options = dict(headless=False, no_dolphin=False, uninstall=False, migrate=False)
         options.update(kw)
         install.install(argparse.Namespace(**options), self.data, self.bin, self.app)
 
@@ -131,6 +138,121 @@ class InstallerTest(unittest.TestCase):
         self.invoke(uninstall=True)
         self.assertEqual(menu.read_text(), "new owner")
         self.assertTrue(menu.with_name(menu.name + ".rfc-disabled").exists())
+
+    def test_menu_hints_match_converter_inputs(self):
+        actual = {ext for backend in default_registry().backends for ext in backend.extensions}
+        self.assertEqual(set(EXTENSIONS), actual)
+
+    def test_detection_and_exclusions_are_independent_of_desktop(self):
+        self.invoke()
+        self.assertTrue(self.menu.is_file())
+        for option in ("no_dolphin", "no_file_managers", "headless"):
+            self.invoke(**{option: True})
+            self.assertFalse(self.menu.exists())
+            self.assertTrue(self.launcher.is_file())
+            self.invoke()
+            self.assertTrue(self.menu.is_file())
+        (self.tools / "dolphin").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Dolphin"):
+            self.invoke(migrate=True)
+        self.invoke()
+        self.assertFalse(self.menu.exists())
+        self.assertTrue(self.launcher.is_file())
+
+    def test_uninstall_old_manifest_does_not_depend_on_detection(self):
+        self.invoke()
+        state = self.app / "installation.json"
+        old = json.loads(state.read_bytes())
+        del old["integrations"], old["shared"]
+        state.write_text(json.dumps(old))
+        with patch.object(Adapter, "installed", side_effect=AssertionError):
+            self.invoke(uninstall=True)
+        self.assertFalse(self.launcher.exists() or self.menu.exists() or self.mime.exists())
+
+    def test_unexpected_manifest_path_is_never_removed(self):
+        self.invoke()
+        path = self.home / "foreign"
+        path.write_bytes(b"keep")
+        state = self.app / "installation.json"
+        old = json.loads(state.read_bytes())
+        old["files"][str(path)] = install.digest(b"keep")
+        state.write_text(json.dumps(old))
+        with self.assertRaisesRegex(RuntimeError, "paths"):
+            self.invoke(uninstall=True)
+        self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_shared_action_rolls_back_and_rejects_moved_config(self):
+        config = self.config / "test/settings"
+        config.parent.mkdir(parents=True)
+        config.write_bytes(b"user")
+        config.chmod(0o640)
+
+        def edit(paths, content, enabled, previous):
+            if enabled:
+                return content + b" managed", {"test": True}
+            self.assertEqual(previous, {"test": True})
+            return content.removesuffix(b" managed"), None
+
+        adapter = Adapter(
+            "test",
+            "Test",
+            ("test",),
+            shared_path=lambda paths: paths.config / "test/settings",
+            edit=edit,
+            detect=lambda: True,
+        )
+        with patch.object(install, "ADAPTERS", (*install.ADAPTERS, adapter)):
+            self.refresh.side_effect = OSError("failed refresh")
+            with self.assertRaises(OSError):
+                self.invoke()
+            self.assertEqual(config.read_bytes(), b"user")
+            self.assertFalse(self.launcher.exists())
+            self.refresh.side_effect = None
+            self.invoke()
+            self.assertEqual(config.read_bytes(), b"user managed")
+            self.assertEqual(config.stat().st_mode & 0o777, 0o640)
+            with patch.dict(os.environ, XDG_CONFIG_HOME="/other"):
+                with self.assertRaisesRegex(RuntimeError, "XDG_CONFIG_HOME"):
+                    self.invoke(uninstall=True)
+            self.invoke(uninstall=True)
+            self.assertEqual(config.read_bytes(), b"user")
+
+    def test_concurrent_edits_survive_failed_install(self):
+        self.invoke()
+        self.prepare.side_effect = lambda *args: self.menu.write_bytes(b"user") and "replacement"
+        with self.assertRaisesRegex(RuntimeError, "changed during"):
+            self.invoke()
+        self.assertEqual(self.menu.read_bytes(), b"user")
+        self.assertEqual(self.launcher.read_bytes(), b"#!/bin/sh\n")
+
+    def test_symlinked_destination_is_never_followed(self):
+        other = self.home / "other"
+        other.mkdir()
+        (self.data / "kio").symlink_to(other)
+        with self.assertRaisesRegex(RuntimeError, "symlinked"):
+            self.invoke()
+        self.assertFalse(list(other.iterdir()))
+
+    def test_read_only_detection_and_legacy_flag(self):
+        for flag in ([], ["--no-kde"], ["--no-dolphin"]):
+            env = dict(os.environ, XDG_DATA_HOME=str(self.data))
+            p = subprocess.run(
+                [
+                    sys.executable,
+                    install.ROOT / "scripts/install.py",
+                    "--list-file-managers",
+                    *flag,
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=10,
+            )
+            self.assertIn("Dolphin: excluded" if flag else "Dolphin: enabled", p.stdout)
+            self.assertIn(str(self.config), p.stdout)
+        self.assertFalse(self.launcher.exists())
+        self.assertFalse(list(self.app.iterdir()))
 
     def test_environment_overrides_file(self):
         cfg = self.config / "rom-format-converter/engines.toml"

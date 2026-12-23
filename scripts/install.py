@@ -19,9 +19,14 @@ from pathlib import Path
 
 if __package__:
     from . import kde
+    from .file_managers import ADAPTERS, dolphin
+    from .file_managers.common import Files, Paths
 else:
     import kde
+    from file_managers import ADAPTERS, dolphin
+    from file_managers.common import Files, Paths
 
+MAX_SIZE = 1024 * 1024
 NAME = "rom-format-converter"
 ROOT = Path(__file__).resolve().parents[1]
 QT = "PySide6-Essentials>=6.6,<7"
@@ -101,14 +106,18 @@ def digest(data: bytes) -> str:
 
 
 def read_file(path: Path) -> tuple[bytes, int] | None:
+    if path.parent.resolve() != path.parent:
+        raise RuntimeError(f"Refusing a symlinked installation directory: {path.parent}")
     if not os.path.lexists(path):
         return None
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_SIZE:
         raise RuntimeError(f"Refusing to replace {path}")
     return path.read_bytes(), path.stat().st_mode & 0o777
 
 
 def write_file(path: Path, content: tuple[bytes, int] | None) -> None:
+    if content and len(content[0]) > MAX_SIZE:
+        raise RuntimeError(f"Refusing to write more than 1 MiB to {path}")
     if content is None:
         path.unlink(missing_ok=True)
         return
@@ -147,27 +156,94 @@ def retire(build: Path) -> None:
         build.rmdir()
 
 
+def xdg_home(name: str, default: str) -> Path:
+    path = Path(os.environ.get(name) or Path.home() / default)
+    if not path.is_absolute():
+        raise ValueError(f"{name} must be absolute")
+    return path.resolve()
+
+
+def select(args: argparse.Namespace) -> set[str]:
+    if args.uninstall or args.headless or getattr(args, "no_file_managers", False):
+        return set()
+    enabled = set()
+    for adapter in ADAPTERS:
+        if getattr(args, "no_" + adapter.key, False):
+            print(f"{adapter.label}: excluded")
+        elif adapter.installed():
+            enabled.add(adapter.key)
+            print(f"{adapter.label}: enabled. {adapter.notice}")
+        else:
+            print(f"{adapter.label}: unavailable")
+    return enabled
+
+
+def plan(paths: Paths, enabled: set[str], old: dict):
+    """Preflight every destination before preparing Qt or touching live files."""
+    owned = {Path(p) for p in old["files"]}
+    known = {paths.launcher, paths.data / dolphin.MIME}
+    changes: Files = {}
+    shared = {}
+    previous = old.get("shared", {})
+    if previous.keys() - {a.key for a in ADAPTERS if a.edit}:
+        raise RuntimeError("Unknown integration in manifest. Use the installer that created it.")
+    for adapter in ADAPTERS:
+        if adapter.files and (adapter.key in enabled or owned - known):
+            files = adapter.files(paths)
+            known.update(files)
+            if adapter.key in enabled:
+                changes.update(files)
+    if owned - known:
+        raise RuntimeError("Unexpected installation paths. Check HOME and XDG_DATA_HOME.")
+
+    saved = {}
+    for path in sorted(owned | changes.keys() | {paths.launcher}):
+        before = read_file(path)
+        if before and digest(before[0]) != old["files"].get(str(path)):
+            raise RuntimeError(f"Unmanaged or changed file, refusing to overwrite: {path}")
+        saved[path] = before
+
+    for adapter in ADAPTERS:
+        active = adapter.key in enabled
+        record = previous.get(adapter.key)
+        if not adapter.edit or not (active or record):
+            continue
+        path = adapter.shared_path(paths)
+        if record and record["path"] != str(path):
+            raise RuntimeError(f"Check XDG_CONFIG_HOME before editing {adapter.label} settings")
+        before = saved[path] = read_file(path)
+        content, info = adapter.edit(
+            paths, before[0] if before else None, active, record["state"] if record else None
+        )
+        if content is not None:
+            changes[path] = (content, before[1] if before else 0o600)
+        if info is not None:
+            shared[adapter.key] = {"path": str(path), "state": info}
+    return saved, changes, shared
+
+
+def restore(path: Path, expected, before) -> None:
+    if read_file(path) == expected:
+        write_file(path, before)
+    else:
+        print(f"Preserving concurrent changes to {path}", file=sys.stderr)
+
+
 def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> None:
     state = app / "installation.json"
     launcher = bin_dir / NAME
-    menu = data / f"kio/servicemenus/{NAME}.desktop"
-    mime = data / f"mime/packages/{NAME}.xml"
+    menu = data / dolphin.MENU
+    paths = Paths(data, xdg_home("XDG_CONFIG_HOME", ".config"), launcher)
     previous = read_file(state)
     old = json.loads(previous[0]) if previous else {"files": {}, "legacy": {}}
     if not previous and args.uninstall:
         print("No managed installation found.")
         return
-    with_kde = not (args.no_kde or args.headless or args.uninstall)
-    touched = {launcher}
-    if with_kde or str(menu) in old["files"]:
-        touched.update((menu, mime))
-    saved = {path: read_file(path) for path in touched}
-    for path, content in saved.items():
-        if content and digest(content[0]) != old["files"].get(str(path)):
-            raise RuntimeError(f"Unmanaged or changed file, refusing to overwrite: {path}")
-
+    enabled = select(args)
+    if args.migrate and "dolphin" not in enabled:
+        raise RuntimeError("--migrate requires an enabled Dolphin integration")
+    saved, changes, shared = plan(paths, enabled, old)
     build = None
-    changes = {}
     archived = dict(old["legacy"])
     try:
         if not args.uninstall:
@@ -176,11 +252,6 @@ def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> N
             changes[launcher] = (launcher_text.encode(), 0o755)
             manifest = [str(p.relative_to(build)) for p in build.rglob("*")]
             (build / ".installed").write_text(json.dumps(manifest))
-            if with_kde:
-                desktop, xml = kde.definitions(data, launcher)
-                changes[menu] = (desktop.encode(), 0o755)
-                if xml:
-                    changes[mime] = (xml.encode(), 0o644)
 
         with contextlib.ExitStack() as rollback:
             for path, before in saved.items():
@@ -188,8 +259,8 @@ def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> N
                     raise RuntimeError(f"File changed during installation: {path}")
                 if before != changes.get(path):
                     write_file(path, changes.get(path))
-                    rollback.callback(write_file, path, before)
-            if menu in touched:
+                    rollback.callback(restore, path, changes.get(path), before)
+            if menu in saved:
                 kde.refresh(data)
             # Migrate only after the new launcher and KDE action work.
             if args.migrate:
@@ -224,18 +295,25 @@ def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> N
                 kde.refresh(data)
             current = None
             if build:
+                shared_paths = {a.shared_path(paths) for a in ADAPTERS if a.shared_path}
                 metadata = dict(
                     build=build.name,
-                    files={str(p): digest(c[0]) for p, c in changes.items()},
+                    files={
+                        str(p): digest(c[0]) for p, c in changes.items() if p not in shared_paths
+                    },
+                    shared=shared,
+                    integrations=sorted(enabled),
                     legacy=archived,
                 )
                 current = (json.dumps(metadata).encode(), 0o600)
+            if read_file(state) != previous:
+                raise RuntimeError(f"File changed during installation: {state}")
             write_file(state, current)
             rollback.pop_all()
     except BaseException:
         if build:
             shutil.rmtree(build)
-        if menu in touched:
+        if menu in saved:
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 kde.refresh(data)
         raise
@@ -243,16 +321,32 @@ def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> N
     if old_build.startswith("build-") and Path(old_build).name == old_build:
         retire(app / old_build)
     print(f"Installed {launcher}" if build else "Uninstalled ROM Format Converter.")
-    if menu in touched:
-        print("Reopen Dolphin to refresh its service menu.")
+    for adapter in ADAPTERS:
+        if adapter.key in old.get("integrations", []) and adapter.key not in enabled:
+            print(f"Removed {adapter.label} integration. Restart {adapter.label}.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--headless", action="store_true", help="CLI only, no Qt or KDE")
-    parser.add_argument("--no-kde", action="store_true", help="Skip KDE integration")
+    parser.add_argument("--headless", action="store_true", help="CLI only, no Qt or menus")
+    parser.add_argument("--no-file-managers", action="store_true", help="GUI and CLI without menus")
+    aliases = {"dolphin": ["--no-kde"], "cosmic": ["--no-cosmic-files"]}
+    for adapter in ADAPTERS:
+        parser.add_argument(
+            "--no-" + adapter.key,
+            *aliases.get(adapter.key, []),
+            action="store_true",
+            help=f"Skip {adapter.label} integration",
+        )
     parser.add_argument(
-        "--migrate", action="store_true", help="Back up and disable recognized legacy actions"
+        "--list-file-managers",
+        action="store_true",
+        help="Show detection and paths without installing",
+    )
+    parser.add_argument(
+        "--migrate",
+        action="store_true",
+        help="Back up and disable recognized legacy Dolphin actions",
     )
     parser.add_argument(
         "--uninstall",
@@ -260,14 +354,20 @@ def main() -> None:
         help="Remove this installation and restore legacy actions",
     )
     args = parser.parse_args()
-    if args.migrate and (args.uninstall or args.headless or args.no_kde):
-        parser.error("--migrate requires a KDE installation")
+    if args.migrate and (
+        args.uninstall or args.headless or args.no_dolphin or args.no_file_managers
+    ):
+        parser.error("--migrate requires a Dolphin installation")
     if sys.version_info < (3, 11) or sys.platform != "linux":
         parser.error("Use Linux with Python 3.11 or newer")
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    if not data.is_absolute():
-        parser.error("XDG_DATA_HOME must be absolute")
-    app = data.resolve() / NAME
+    data = xdg_home("XDG_DATA_HOME", ".local/share")
+    config = xdg_home("XDG_CONFIG_HOME", ".config")
+    bin_dir = Path.home().resolve() / ".local/bin"
+    if args.list_file_managers:
+        print(f"Launcher: {bin_dir / NAME}\nData: {data}\nConfig: {config}")
+        select(args)
+        return
+    app = data / NAME
     app.mkdir(mode=0o700, parents=True, exist_ok=True)
     if app.is_symlink():
         parser.error("Unexpected symlink at the installation directory")
@@ -275,7 +375,7 @@ def main() -> None:
         fd = os.open(app, os.O_DIRECTORY | os.O_RDONLY)
         stack.callback(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        install(args, data.resolve(), Path.home() / ".local/bin", app)
+        install(args, data, bin_dir, app)
 
 
 if __name__ == "__main__":

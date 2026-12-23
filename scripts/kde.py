@@ -1,84 +1,14 @@
-"""Generate one service menu. Leave every other application's MIME packages intact."""
+"""Refresh KDE caches and recognize pre-converter Dolphin actions."""
 
 import hashlib
-import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
 
-FALLBACK = "application/x-rom-format-converter"
-EXTENSIONS = {"gcm", "rvz", "gcz", "wia", "wbfs", "ciso", "wbi", "nsz", "xci"}
-TYPES = {
-    "application/x-cd-image",
-    "application/vnd.efi.iso",
-    "application/x-iso9660-image",
-    "application/x-wii-rom",
-    "application/x-gamecube-rom",
-    "application/x-rvz",
-    "application/x-nintendo-disc-container",
-    "application/x-compressed-iso",
-    "application/x-nintendo-switch-nsz",
-    "application/x-nintendo-switch-xci",
-    "application/x-gcz",
-    "application/x-wia",
-    "application/x-gcm",
-    "application/x-wbfs",
-    "application/x-ciso",
-}
-
-
-def desktop_quote(value: Path) -> str:
-    text = str(value).replace("%", "%%")
-    if "\n" in text or "\r" in text:
-        raise ValueError("Newlines in installation paths are unsupported")
-    escaped = "".join("\\" + c if c in '\\"$`' else c for c in text)
-    return '"' + escaped.replace("\\", "\\\\") + '"'
-
-
-def definitions(data: Path, binary: Path) -> tuple[str, str | None]:
-    """Bind to installed types, supplying only missing, low-priority globs."""
-    missing = EXTENSIONS.copy()
-    types = TYPES.copy()
-    dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
-    for base in [data, *map(Path, dirs)]:
-        path = base / "mime/globs2"
-        if not base.is_absolute() or not path.is_file():
-            continue
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            parts = line.split(":")
-            if len(parts) < 3 or not parts[2].startswith("*."):
-                continue
-            mime, ext = parts[1], parts[2][2:].lower()
-            if ext in EXTENSIONS and mime not in (FALLBACK, "application/octet-stream"):
-                if re.fullmatch(r"[\w.+-]+/[\w.+-]+", mime):
-                    types.add(mime)
-                    missing.discard(ext)
-    xml = None
-    if missing:
-        types.add(FALLBACK)
-        globs = "\n".join(f'    <glob pattern="*.{ext}" weight="10"/>' for ext in sorted(missing))
-        xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="{FALLBACK}">
-    <comment>ROM image container</comment>
-{globs}
-  </mime-type>
-</mime-info>
-"""
-    menu = f"""[Desktop Entry]
-Type=Service
-MimeType={";".join(sorted(types))};
-Actions=ConvertRomFormat;
-X-KDE-Protocol=file
-X-KDE-Priority=TopLevel
-
-[Desktop Action ConvertRomFormat]
-Name=Convert ROM format…
-Icon=media-optical
-Exec={desktop_quote(binary)} gui -- %F
-"""
-    return menu, xml
+if __package__:
+    from .file_managers.common import desktop_quote
+else:
+    from file_managers.common import desktop_quote
 
 
 def refresh(data: Path) -> None:
