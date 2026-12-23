@@ -178,6 +178,21 @@ def select(args: argparse.Namespace) -> set[str]:
     return enabled
 
 
+def normalize_legacy_home(old: dict, bin_dir: Path) -> None:
+    """Older builds recorded $HOME literally, e.g. /home on a /var/home system."""
+    alias = Path.home() / ".local/bin"
+    if alias == bin_dir or Path.home().resolve() / ".local/bin" != bin_dir:
+        return
+    for group, names in (("files", (NAME,)), ("legacy", ("nsz-convert", "nsz-converter-gui"))):
+        entries = old[group]
+        for name in names:
+            source, dest = str(alias / name), str(bin_dir / name)
+            if source in entries:
+                if dest in entries:
+                    raise RuntimeError(f"Ambiguous installation paths for {name}")
+                entries[dest] = entries.pop(source)
+
+
 def plan(paths: Paths, enabled: set[str], old: dict):
     """Preflight every destination before preparing Qt or touching live files."""
     owned = {Path(p) for p in old["files"]}
@@ -239,6 +254,7 @@ def install(args: argparse.Namespace, data: Path, bin_dir: Path, app: Path) -> N
     if not previous and args.uninstall:
         print("No managed installation found.")
         return
+    normalize_legacy_home(old, bin_dir)
     enabled = select(args)
     if args.migrate and "dolphin" not in enabled:
         raise RuntimeError("--migrate requires an enabled Dolphin integration")

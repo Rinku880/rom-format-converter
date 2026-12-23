@@ -169,6 +169,27 @@ class InstallerTest(unittest.TestCase):
             self.invoke(uninstall=True)
         self.assertFalse(self.launcher.exists() or self.menu.exists() or self.mime.exists())
 
+    def test_upgrade_with_home_alias_preserves_owned_launcher_and_backup(self):
+        alias = self.home.parent / "home-link"
+        alias.symlink_to(self.home)
+        self.bin = self.home / ".local/bin"
+        self.launcher = self.bin / install.NAME
+        self.invoke()
+        state = self.app / "installation.json"
+        old = json.loads(state.read_bytes())
+        old_bin = alias / ".local/bin"
+        old["files"][str(old_bin / install.NAME)] = old["files"].pop(str(self.launcher))
+        backup = self.bin / "nsz-convert.rfc-disabled"
+        backup.write_bytes(b"old converter")
+        old["legacy"][str(old_bin / "nsz-convert")] = install.digest(backup.read_bytes())
+        state.write_text(json.dumps(old))
+        with patch.dict(os.environ, HOME=str(alias)):
+            self.invoke()
+            self.assertTrue(self.launcher.is_file())
+            self.invoke(uninstall=True)
+        self.assertFalse(self.launcher.exists())
+        self.assertEqual((self.bin / "nsz-convert").read_bytes(), b"old converter")
+
     def test_unexpected_manifest_path_is_never_removed(self):
         self.invoke()
         path = self.home / "foreign"
