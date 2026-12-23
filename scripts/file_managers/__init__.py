@@ -1,5 +1,8 @@
 """Ordered file manager integrations supported by the Linux installer."""
 
-from . import dolphin
+from . import dolphin, nautilus
 
-ADAPTERS = (dolphin.ADAPTER,)
+ADAPTERS = (
+    dolphin.ADAPTER,
+    nautilus.ADAPTER,
+)
