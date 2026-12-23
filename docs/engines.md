@@ -25,7 +25,7 @@ Keep **only paths and the box name** in this file. Values are strings. A leading
 | `nscb` | `RFC_NSCB` | `nscb` on PATH |
 | `switch_keys` | `RFC_SWITCH_KEYS` | `prod.keys` or `keys.txt` in `~/.switch`, then in the XDG config directory's `nsz` folder |
 
-Environment variables take precedence. For isolation, use separate Python environments for the Qt app and NSZ. Terminal exports may be absent from a running KDE session.
+Environment variables take precedence. For isolation, use separate Python environments for the Qt app and NSZ. Terminal exports may be absent from a running file manager.
 
 ## Wii and GameCube
 
@@ -54,7 +54,7 @@ python3 -m venv "$HOME/.local/share/nsz-env"
 RFC_NSZ="$HOME/.local/share/nsz-env/bin/nsz" ~/.local/bin/rom-format-converter doctor
 ```
 
-Set `nsz = "~/.local/share/nsz-env/bin/nsz"` in the TOML file for KDE. Leave `nsz_box` unset for native use. The adapter checks package metadata in that venv and runs its console script with isolated Python.
+Set `nsz = "~/.local/share/nsz-env/bin/nsz"` in the TOML file for desktop launches. Leave `nsz_box` unset for native use. The adapter checks package metadata in that venv and runs its console script with isolated Python.
 
 ### Existing Distrobox
 

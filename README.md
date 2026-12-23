@@ -1,6 +1,6 @@
 # ROM Format Converter
 
-Convert Wii, GameCube and Nintendo Switch images from one Linux desktop window or the command line. Each file gets its own compatible destinations and verification checks. Jobs run one at a time and write beside the source. **Originals stay in place by default.**
+Convert Wii, GameCube and Nintendo Switch images from a Linux file manager, the desktop window or the command line. Each file gets its own compatible destinations and verification checks. Jobs run one at a time and write beside the source. **Originals stay in place by default.**
 
 This is a development build. Start with a known-good backup and leave deletion off. XCI support is experimental.
 
@@ -10,33 +10,68 @@ This is a development build. Start with a known-good backup and leave deletion o
 
 ## Install on Linux
 
-From a checkout containing this README, run these commands as your regular user on the host. On Bazzite, run the installer outside Distrobox.
+Run these commands as your regular user **where your file manager runs**. For a native desktop on Bazzite or SteamOS, run them on the host. Distrobox is optional. To try the four new menus inside a separate Fedora home, skip to [Distrobox testing](#distrobox-testing).
 
 ```bash
+python3 scripts/install.py --list-file-managers
 python3 scripts/install.py
 ~/.local/bin/rom-format-converter doctor
 ~/.local/bin/rom-format-converter
 ```
 
-Use Python 3.11+ with venv and pip. The desktop installer uses a compatible PySide6 already available to the chosen Python or installs PySide6 Essentials in a private environment from PyPI. KDE integration uses `update-mime-database`. The app and its runtime live under `$XDG_DATA_HOME/rom-format-converter` (normally `~/.local/share/rom-format-converter`). No sudo, system image changes or previous converter installation are needed.
+Use Python 3.11+ with venv and pip. The desktop installer reuses a compatible PySide6 or installs PySide6 Essentials (6.6 to below 7) in a private environment from PyPI. The converter needs no sudo, system image changes or previous installation. The installer leaves conversion engines to you. See [engine setup](docs/engines.md) for DolphinTool, WIT, NSZ and NSCB Rust. Missing engines affect only their routes.
 
-The installer does not install conversion engines. See [engine setup](docs/engines.md) for native DolphinTool, Dolphin Flatpak, WIT, a native NSZ venv, an existing Fedora Distrobox or NSCB Rust. Missing engines affect only their routes.
+### File managers
 
-| Command from the checkout | Result |
+Select one or more local files, right-click and choose **Convert ROM format…**. Each adapter passes the selection to the same Qt queue. The converter checks actual file contents before offering a destination. Menu visibility by itself says nothing about whether an image is valid. You can also drag files into the window.
+
+| File manager | Integration and requirements | If the action is missing |
+|---|---|---|
+| KDE Dolphin | KIO service menu for Plasma 6, `update-mime-database` from shared-mime-info | Reopen Dolphin. Check Configure Dolphin → Context Menu and the file's MIME type. |
+| GNOME Files (Nautilus) | Files 43+, nautilus-python 4.x (`nautilus-python` on Fedora, `python3-nautilus` on Debian) | Run `nautilus -q` and reopen. Check that the Python extension loader is installed for that copy of Files. |
+| Cinnamon Nemo | Native action, Nemo 5.4.2+ for filename quoting | Run `nemo --version` in a graphical session. Check the Actions preferences, then quit with `nemo -q` and reopen. |
+| Xfce Thunar | Custom Actions plugin (thunar-uca), targeting 4.18+ | Run `thunar -q` and reopen. Check Edit → Configure Custom Actions. |
+| COSMIC Files | Custom context actions from upstream `epoch-1.0.10` onward | Check the package version and restart. Older builds lack the native preset mechanism. |
+
+Dolphin filters by MIME type, including generic ISOs. It reuses existing registrations and adds low-priority globs for missing uncommon extensions. Nautilus, Nemo and Thunar filter by filename. COSMIC Files can distinguish files from folders but cannot filter by extension. Its action appears on unrelated files too. Use local files throughout. Desktop integration and native distribution compatibility are still awaiting manual verification.
+
+### Installation options
+
+The installer checks executables on `PATH` independently of the active desktop. All detected integrations are enabled together by default. Detection cannot check every plugin or distro backport. The installer skips Nemo if it cannot confirm safe quoting support. Close active jobs and quit the affected file managers before changing the installation.
+
+| Option for `python3 scripts/install.py` | Effect |
 |---|---|
-| `python3 scripts/install.py` | Install or update the GUI, CLI and one KDE action |
-| `python3 scripts/install.py --no-kde` | GUI and CLI only |
-| `python3 scripts/install.py --headless` | CLI only, no Qt required |
-| `python3 scripts/install.py --migrate` | Install, then back up and disable recognized legacy actions and launchers |
-| `python3 scripts/install.py --uninstall` | Remove the managed installation and restore unchanged migration backups to free paths |
+| `--list-file-managers` | Print detection results, requirements and destination paths without installing |
+| `--no-dolphin` or `--no-kde` | Exclude the KDE menu only. DolphinTool remains available for conversions. |
+| `--no-nautilus`, `--no-nemo`, `--no-thunar`, `--no-cosmic` (alias `--no-cosmic-files`) | Exclude individual integrations. Combine flags as needed. |
+| `--no-file-managers` | Install the GUI and CLI without menus |
+| `--headless` | CLI only, no Qt or menus |
+| `--migrate` | With Dolphin enabled, back up and disable recognized legacy actions and launchers |
+| `--uninstall` | Remove the managed installation and restore unchanged migration backups to free paths |
 
-Close running jobs before updating or uninstalling. To update, get the new source and rerun the installer with your preferred options. It tests a fresh build before activation and checks ownership of the launcher, service menu and MIME file. Updating with a different installation mode replaces the previous mode.
+To update, rerun the installer with your preferred flags. Each run replaces the previous selection, including removal of previously managed integrations now excluded or unavailable. For example, `python3 scripts/install.py --no-nemo --no-cosmic` keeps the remaining detected integrations. Use the same home and XDG directories for installation, updates and removal.
 
-### KDE Plasma 6 and Dolphin file manager
+The launcher lives in `~/.local/bin`. Builds and ownership records live under `$XDG_DATA_HOME/rom-format-converter` (normally `~/.local/share/rom-format-converter`). Thunar and COSMIC share configuration with other actions under `$XDG_CONFIG_HOME` (normally `~/.config`). The installer checks ownership and edits only the converter entries. It stops on conflicts or unrecognized settings. Uninstall leaves unrelated menus, user settings, thumbnailers, engines and games in place. Optional migration keeps a `.rfc-disabled` backup if the original path is occupied or the backup changed.
 
-Reopen Dolphin after installation. Select one or more local files, right-click and choose **Convert ROM format…**. You can also drag files into the window. Existing MIME types are reused. Only missing uncommon extensions get a low-priority fallback. A generic ISO can display the action, but it still has to pass Nintendo header checks.
+### Distrobox testing
 
-Migration is optional. The installer checks action identifiers and command paths before renaming matching files with a `.rfc-disabled` suffix. Unrecognized or edited files may need manual review. Uninstall leaves an archived file alone if the original path is occupied or the backup has changed. Existing engines, old runtime directories, unrelated menus, thumbnailer registrations and game files are left in place.
+From the host, enter the existing test box created with a separate `--home`.
+
+```bash
+distrobox enter file-manager-test
+```
+
+Inside the box, from this checkout, run the following. The optional helper requires `dbus-run-session` to open file managers. It creates a separate test profile under `~/.rfc-menu-test` and excludes Dolphin from this install.
+
+```bash
+python3 scripts/menu_test.py check
+python3 scripts/menu_test.py install
+python3 scripts/menu_test.py nautilus
+```
+
+Right-click one sample, then both image samples. Expect one converter window per invocation and one skipped row per invalid image. Close both windows before repeating the last command with `nemo`, `thunar` and `cosmic`. Finish with `python3 scripts/menu_test.py uninstall`. A successful run establishes behavior in that container only.
+
+See the [manual test guide](docs/file-managers.md) for a fresh checkout, isolated native Dolphin testing, logs, configuration paths, limitations and upstream references.
 
 ## Supported conversions
 
@@ -49,7 +84,7 @@ Each input can use the outputs on its row except its own format. WBI is a CISO i
 | Nintendo Switch | NSZ | NSP | NSZ 5.0.0 and local keys |
 | Nintendo Switch, experimental | XCI | NSP, secure content only | Pinned NSCB Rust 0.1.18 Linux amd64 and local keys |
 
-Excluded formats include NKit restoration, WDF, TGC, WiiWare/WAD, Wii U/NFS/eShop containers, directories, split ISO/WBFS (including standalone `.wbf1`), multi-disc WBFS, PSP CSO, XCZ and all reverse Switch conversions. Switch paths containing line breaks are rejected. There is no standalone rename command.
+Excluded formats include NKit restoration, WDF, TGC, WiiWare/WAD, Wii U/NFS/eShop containers, directories, split ISO/WBFS (including standalone `.wbf1`), multi-disc WBFS, PSP CSO, XCZ and all reverse Switch conversions. Switch paths containing line breaks are rejected. There is no standalone rename command. [Issue #1](https://github.com/Rinku880/rom-format-converter/issues/1) tracks WDF, RVM, NKit v1 ISO/GCZ and split WBFS.
 
 ## Use the queue
 
